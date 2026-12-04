@@ -4,16 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       build_mode:
-        description: "Driver variant to build"
+        description: Driver variant to build
         required: true
-        default: "both"
+        default: both
         type: choice
-        options:
-          - both
-          - stable
-          - balanced
+        options: [both, cool, safe]
       enable_pwr_max:
-        description: "Lock max GPU clock (ONLY enable with a phone cooler)"
+        description: Lock max GPU clock (only with an external phone cooler)
         required: false
         default: false
         type: boolean
@@ -28,64 +25,39 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Install Dependencies
+      - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y \
-            ninja-build patchelf unzip flex bison git perl \
-            python3-pip python3-yaml glslang-tools curl zip \
-            patch ccache pkg-config
-          pip3 install --break-system-packages meson mako pyyaml
+          sudo apt-get install -y ninja-build patchelf unzip flex bison git perl python3-pip glslang-tools curl zip patch ccache
+          pip3 install --break-system-packages meson mako
 
-      - name: Fix Script Permissions and Line Endings
-        run: |
-          sed -i 's/\r$//' build_turnip_redmi_turbo3.sh patches/optimize_redmi_turbo3_gtav.py
-          chmod +x build_turnip_redmi_turbo3.sh patches/optimize_redmi_turbo3_gtav.py
-          bash -n build_turnip_redmi_turbo3.sh
-          python3 -m py_compile patches/optimize_redmi_turbo3_gtav.py
-
-      - name: Build Redmi Turbo 3 (A735) Driver
+      - name: Build Redmi Turbo 3 (A735) driver
         env:
-          BUILD_MODE: ${{ github.event.inputs.build_mode }}
-          ENABLE_PWR_MAX: ${{ github.event.inputs.enable_pwr_max && '1' || '0' }}
+          BUILD_MODE: ${{ inputs.build_mode }}
+          ENABLE_PWR_MAX: ${{ inputs.enable_pwr_max && '1' || '0' }}
           BUILD_VERSION: ${{ github.run_number }}
-        run: bash ./build_turnip_redmi_turbo3.sh
-
-      - name: Verify Output Archives
         run: |
-          shopt -s nullglob
-          zips=(turnip_workdir/Turnip-*-RedmiTurbo3-A735-GTAV-*.zip)
-          if [ ${#zips[@]} -eq 0 ]; then
-            echo "ERROR: No output driver ZIPs were produced!" >&2
-            exit 1
-          fi
-          ls -lh "${zips[@]}"
+          sed -i 's/\r$//' build_turnip_redmi_turbo3.sh
+          chmod +x build_turnip_redmi_turbo3.sh
+          bash ./build_turnip_redmi_turbo3.sh
 
-      - name: Upload Driver ZIP(s)
+      - name: Upload driver ZIP(s)
         uses: actions/upload-artifact@v4
         with:
           name: turnip-redmi-turbo3-a735-gtav
           path: turnip_workdir/Turnip-*-RedmiTurbo3-A735-GTAV-*.zip
+          if-no-files-found: error
 
-      - name: Create GitHub Release
+      - name: Create GitHub release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          GITHASH=$(git -C turnip_workdir/mesa rev-parse --short HEAD 2>/dev/null || echo "main")
-          MESA_VER=$(cat turnip_workdir/mesa/VERSION 2>/dev/null | sed 's/-devel.*//' | tr -d '[:space:]' || echo "main")
+          GITHASH=$(git -C turnip_workdir/mesa rev-parse --short HEAD)
+          MESA_VER=$(sed 's/-devel.*//' turnip_workdir/mesa/VERSION 2>/dev/null | tr -d '[:space:]')
+          [ -n "$MESA_VER" ] || MESA_VER=main
           TAG="a735-gtav-${MESA_VER}-${GITHASH}-b${{ github.run_number }}"
-          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" &>/dev/null; then
-            TAG="${TAG}-retry${{ github.run_number }}"
-          fi
-          cat > release_body.md << EOF
-          Custom Adreno 735 / Snapdragon 8s Gen 3 (Redmi Turbo 3) Turnip build for GTA V.
-
-          - **Mesa version:** `${MESA_VER}` (commit `${GITHASH}`)
-          - **Stable-SysmemNoLRZ:** Default `SYSMEM + NOLRZ` configuration.
-          - **Balanced-GmemNoLRZ:** Default `GMEM + NOLRZ` configuration.
-          EOF
           gh release create "$TAG" \
             --repo "$GITHUB_REPOSITORY" \
             --title "Turnip ${MESA_VER} — Redmi Turbo 3 (A735) GTA V (b${{ github.run_number }})" \
-            --notes-file release_body.md \
+            --notes "Custom Adreno 735 / Snapdragon 8s Gen 3 build for GTA V.\n\n- Cool-GmemNoCB: GMEM + NoCB, LRZ enabled, PwrMax disabled.\n- Safe-GmemNoCBNoLRZ: GMEM + NoCB + NoLRZ fallback, PwrMax disabled." \
             turnip_workdir/Turnip-*-RedmiTurbo3-A735-GTAV-*.zip
