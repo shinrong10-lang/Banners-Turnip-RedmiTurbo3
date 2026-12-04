@@ -1,0 +1,60 @@
+name: Build Turnip (Redmi Turbo 3 / A735 - GTA V)
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_mode:
+        description: Driver variant to build
+        required: true
+        default: both
+        type: choice
+        options: [both, stable, balanced]
+      enable_pwr_max:
+        description: Lock max GPU clock (only with an external phone cooler)
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build patchelf unzip flex bison git perl python3-pip glslang-tools curl zip patch ccache
+          pip3 install --break-system-packages meson mako
+
+      - name: Build Redmi Turbo 3 (A735) driver
+        env:
+          BUILD_MODE: ${{ inputs.build_mode }}
+          ENABLE_PWR_MAX: ${{ inputs.enable_pwr_max && '1' || '0' }}
+          BUILD_VERSION: ${{ github.run_number }}
+        run: ./build_turnip_redmi_turbo3.sh
+
+      - name: Upload driver ZIP(s)
+        uses: actions/upload-artifact@v4
+        with:
+          name: turnip-redmi-turbo3-a735-gtav
+          path: turnip_workdir/Turnip-*-RedmiTurbo3-A735-GTAV-*.zip
+          if-no-files-found: error
+
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          GITHASH=$(git -C turnip_workdir/mesa rev-parse --short HEAD)
+          MESA_VER=$(sed 's/-devel.*//' turnip_workdir/mesa/VERSION 2>/dev/null | tr -d '[:space:]')
+          [ -n "$MESA_VER" ] || MESA_VER=main
+          TAG="a735-gtav-${MESA_VER}-${GITHASH}-b${{ github.run_number }}"
+          gh release create "$TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "Turnip ${MESA_VER} — Redmi Turbo 3 (A735) GTA V (b${{ github.run_number }})" \
+            --notes "Custom Adreno 735 / Snapdragon 8s Gen 3 build for GTA V.\n\n- Stable-SysmemNoLRZ: Sysmem + NoLRZ stability variant.\n- Balanced-GmemNoLRZ: GMEM + NoLRZ alternative." \
+            turnip_workdir/Turnip-*-RedmiTurbo3-A735-GTAV-*.zip
