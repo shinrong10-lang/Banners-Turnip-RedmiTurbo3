@@ -1,19 +1,14 @@
-name: Build Turnip (Redmi Turbo 3 / A735 - GTA V)
+name: Build Turnip (Redmi Turbo 3 / A735 Exclusive)
 
 on:
   workflow_dispatch:
     inputs:
       build_mode:
-        description: Driver variant to build
+        description: Driver variant to build (all builds Apex + Cool + Safe)
         required: true
-        default: both
+        default: all
         type: choice
-        options: [both, cool, safe]
-      enable_pwr_max:
-        description: Lock max GPU clock (only with an external phone cooler)
-        required: false
-        default: false
-        type: boolean
+        options: [all, apex, cool, safe]
 
 permissions:
   contents: write
@@ -28,36 +23,46 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y ninja-build patchelf unzip flex bison git perl python3-pip glslang-tools curl zip patch ccache
-          pip3 install --break-system-packages meson mako
+          sudo apt-get install -y ninja-build patchelf unzip flex bison git perl python3-pip python3-yaml glslang-tools curl zip patch ccache pkg-config
+          pip3 install --break-system-packages meson mako pyyaml
 
-      - name: Build Redmi Turbo 3 (A735) driver
+      - name: Fix permissions, line endings, and preflight syntax
+        run: |
+          sed -i 's/\r$//' build_turnip_redmi_turbo3.sh patches/optimize_redmi_turbo3_gtav.py
+          chmod +x build_turnip_redmi_turbo3.sh patches/optimize_redmi_turbo3_gtav.py
+          bash -n build_turnip_redmi_turbo3.sh
+          python3 -m py_compile patches/optimize_redmi_turbo3_gtav.py
+
+      - name: Build Redmi Turbo 3 (A735) driver profiles
         env:
           BUILD_MODE: ${{ inputs.build_mode }}
-          ENABLE_PWR_MAX: ${{ inputs.enable_pwr_max && '1' || '0' }}
           BUILD_VERSION: ${{ github.run_number }}
+        run: bash ./build_turnip_redmi_turbo3.sh
+
+      - name: Verify output archives
         run: |
-          sed -i 's/\r$//' build_turnip_redmi_turbo3.sh
-          chmod +x build_turnip_redmi_turbo3.sh
-          bash ./build_turnip_redmi_turbo3.sh
+          shopt -s nullglob
+          zips=(turnip_workdir/Turnip-*-RedmiTurbo3-A735-*.zip)
+          if [ ${#zips[@]} -eq 0 ]; then echo "ERROR: No driver ZIPs found" >&2; exit 1; fi
+          ls -lh "${zips[@]}"
 
       - name: Upload driver ZIP(s)
         uses: actions/upload-artifact@v4
         with:
-          name: turnip-redmi-turbo3-a735-gtav
-          path: turnip_workdir/Turnip-*-RedmiTurbo3-A735-GTAV-*.zip
+          name: turnip-redmi-turbo3-a735-exclusive
+          path: turnip_workdir/Turnip-*-RedmiTurbo3-A735-*.zip
           if-no-files-found: error
 
       - name: Create GitHub release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          GITHASH=$(git -C turnip_workdir/mesa rev-parse --short HEAD)
+          GITHASH=$(git -C turnip_workdir/mesa rev-parse --short HEAD 2>/dev/null || echo main)
           MESA_VER=$(sed 's/-devel.*//' turnip_workdir/mesa/VERSION 2>/dev/null | tr -d '[:space:]')
           [ -n "$MESA_VER" ] || MESA_VER=main
-          TAG="a735-gtav-${MESA_VER}-${GITHASH}-b${{ github.run_number }}"
-          gh release create "$TAG" \
-            --repo "$GITHUB_REPOSITORY" \
-            --title "Turnip ${MESA_VER} — Redmi Turbo 3 (A735) GTA V (b${{ github.run_number }})" \
-            --notes "Custom Adreno 735 / Snapdragon 8s Gen 3 build for GTA V.\n\n- Cool-GmemNoCB: GMEM + NoCB, LRZ enabled, PwrMax disabled.\n- Safe-GmemNoCBNoLRZ: GMEM + NoCB + NoLRZ fallback, PwrMax disabled." \
-            turnip_workdir/Turnip-*-RedmiTurbo3-A735-GTAV-*.zip
+          TAG="turbo3-a735-${MESA_VER}-${GITHASH}-b${{ github.run_number }}"
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then TAG="${TAG}-retry${{ github.run_number }}"; fi
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" \
+            --title "Turnip ${MESA_VER} — Redmi Turbo 3 (A735) Exclusive (b${{ github.run_number }})" \
+            --notes "Apex: prefer_gmem + preempt_optimize + NoCB, LRZ ON. Cool: locked GMEM + NoCB, LRZ ON. Safe: locked GMEM + NoCB + NoLRZ. PwrMax disabled. No custom UBWC/gralloc detection patch." \
+            turnip_workdir/Turnip-*-RedmiTurbo3-A735-*.zip
